@@ -272,7 +272,9 @@ test("redirección a otro dominio y descarga demasiado grande se rechazan", asyn
   assert.ok(r.advertencias.some((a) => a.includes("dominio no permitido")));
   assert.equal(f.llamadas.some((u) => u.includes("evil.example")), false);
   const g = fetchFalso({ excel: () => respuestaExcel(xlsxBase()) });
-  const r2 = await buscarRegistro(NUMERO, { fetch: g, hoy: HOY, carpetaCache: c, maxBytesExcel: 100 });
+  // Pasado el lapso en que se recuerda el fallo anterior (5 minutos), para que el segundo rechazo sea el que se pruebe.
+  const pasados = () => new Date(HOY().getTime() + 6 * 60_000);
+  const r2 = await buscarRegistro(NUMERO, { fetch: g, hoy: pasados, carpetaCache: c, maxBytesExcel: 100 });
   assert.ok(r2.advertencias.some((a) => a.includes("demasiado grande")));
   assert.deepEqual(await readdir(c), []);
 });

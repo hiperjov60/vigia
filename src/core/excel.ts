@@ -19,12 +19,17 @@ const ARCHIVO_CACHE = "excel-ebc.json";
 const DIAS_REVALIDACION = 7;
 const MAX_CACHE_BYTES = 20_000_000;
 const MAX_REDIRECCIONES = 3;
+const ESPERA_EXCEL_MS = 20_000;
+const OLVIDO_FALLO_MS = 5 * 60_000;
+const MAX_RECUERDOS = 8;
 
 export interface OpcionesExcel {
   fetch?: Fetch;
   /** Carpeta donde queda la caché; por defecto la del usuario según el sistema, más `vigia-mcp`. */
   carpetaCache?: string;
   tiempoLimiteExcelMs?: number;
+  /** Cuánto espera quien llama antes de responder sin esperar la descarga, que sigue en segundo plano. */
+  esperaExcelMs?: number;
   maxBytesExcel?: number;
   maxDescomprimidoEntrada?: number;
   maxDescomprimidoTotal?: number;
@@ -93,7 +98,8 @@ async function leerCache(archivo: string): Promise<CacheExcel | null> {
   }
 }
 
-async function escribirCache(carpeta: string, archivo: string, cache: CacheExcel): Promise<void> {
+/** Devuelve si la copia quedó guardada en disco. */
+async function escribirCache(carpeta: string, archivo: string, cache: CacheExcel): Promise<boolean> {
   const temporal = `${archivo}.${randomBytes(8).toString("hex")}.tmp`;
   let creado = false;
   try {
@@ -109,10 +115,34 @@ async function escribirCache(carpeta: string, archivo: string, cache: CacheExcel
     }
     await rename(temporal, archivo);
     await chmod(archivo, 0o600).catch(() => undefined);
+    return true;
   } catch {
-    // Sin caché la consulta sigue funcionando; la próxima vez se vuelve a descargar.
+    // Sin caché en disco la consulta sigue funcionando con la copia en memoria.
     if (creado) await unlink(temporal).catch(() => undefined);
+    return false;
   }
+}
+
+/** Lo que se recuerda en memoria por carpeta de caché; pocas entradas, las más viejas se descartan. */
+interface Recuerdo {
+  fallo: { en: number; motivo: string } | null;
+  copia: CacheExcel | null;
+}
+const recuerdos = new Map<string, Recuerdo>();
+
+function recordar(clave: string, cambio: Partial<Recuerdo>): void {
+  const r: Recuerdo = { fallo: null, copia: null, ...recuerdos.get(clave), ...cambio };
+  recuerdos.delete(clave);
+  if (r.fallo || r.copia) recuerdos.set(clave, r);
+  while (recuerdos.size > MAX_RECUERDOS) recuerdos.delete(recuerdos.keys().next().value!);
+}
+
+/** La copia más reciente entre la del disco y la guardada en memoria cuando el disco falló. */
+async function copiaLocal(clave: string, archivo: string): Promise<CacheExcel | null> {
+  const disco = await leerCache(archivo);
+  const memoria = recuerdos.get(clave)?.copia ?? null;
+  if (disco && memoria) return memoria.revalidadoEn > disco.revalidadoEn ? memoria : disco;
+  return disco ?? memoria;
 }
 
 type Descarga = { tipo: "nuevo"; datos: Buffer; etag: string | null; lastModified: string | null } | { tipo: "sin_cambios" };
@@ -187,13 +217,18 @@ function fechaPublicacion(lastModified: string | null): string | null {
   return Number.isNaN(d.getTime()) ? null : fechaBogota(d);
 }
 
-async function actualizar(carpeta: string, archivo: string, opciones: OpcionesExcel, previa: CacheExcel | null, ahora: Date): Promise<CacheExcel> {
+async function actualizar(
+  carpeta: string,
+  archivo: string,
+  opciones: OpcionesExcel,
+  previa: CacheExcel | null,
+  ahora: Date,
+): Promise<{ cache: CacheExcel; guardada: boolean }> {
   const d = await descargar(opciones, previa);
   const marca = ahora.toISOString();
   if (d.tipo === "sin_cambios") {
     const renovada = { ...previa!, revalidadoEn: marca };
-    await escribirCache(carpeta, archivo, renovada);
-    return renovada;
+    return { cache: renovada, guardada: await escribirCache(carpeta, archivo, renovada) };
   }
   let contenido: ContenidoExcel;
   try {
@@ -216,50 +251,84 @@ async function actualizar(carpeta: string, archivo: string, opciones: OpcionesEx
     expedicionMasReciente: contenido.expedicionMasReciente,
     registros: contenido.registros,
   };
-  await escribirCache(carpeta, archivo, nueva);
-  return nueva;
+  return { cache: nueva, guardada: await escribirCache(carpeta, archivo, nueva) };
+}
+
+function sinActualizar(copia: CacheExcel | null, motivo: string, nota: string): DatosExcel {
+  if (copia) {
+    return {
+      cache: copia,
+      advertencias: [
+        `No se pudo actualizar el Excel del INVIMA. ${motivo} Se usa la copia local descargada el ${fechaBogota(new Date(copia.descargadoEn))}` +
+          `${copia.publicadoEn ? `, publicada el ${copia.publicadoEn}` : ""}; puede estar desactualizada.${nota}`,
+      ],
+    };
+  }
+  return {
+    cache: null,
+    advertencias: [`No se pudo consultar el Excel del INVIMA. ${motivo} Esa fuente no se consultó: el resultado no dice nada sobre ella.${nota}`],
+  };
 }
 
 async function obtener(opciones: OpcionesExcel, ahora: Date): Promise<DatosExcel> {
   const carpeta = opciones.carpetaCache ?? carpetaCachePorDefecto();
   const archivo = join(carpeta, ARCHIVO_CACHE);
-  const copia = await leerCache(archivo);
+  const copia = await copiaLocal(carpeta, archivo);
   if (copia) {
     const edadMs = ahora.getTime() - new Date(copia.revalidadoEn).getTime();
     if (edadMs >= 0 && edadMs < DIAS_REVALIDACION * 86_400_000) return { cache: copia, advertencias: [] };
   }
+  const fallo = recuerdos.get(carpeta)?.fallo;
+  if (fallo) {
+    const edadMs = ahora.getTime() - fallo.en;
+    if (edadMs >= 0 && edadMs < OLVIDO_FALLO_MS) return sinActualizar(copia, fallo.motivo, " No se vuelve a intentar por unos minutos.");
+  }
   try {
-    return { cache: await actualizar(carpeta, archivo, opciones, copia, ahora), advertencias: [] };
+    const { cache, guardada } = await actualizar(carpeta, archivo, opciones, copia, ahora);
+    recordar(carpeta, { fallo: null, copia: guardada ? null : cache });
+    return { cache, advertencias: [] };
   } catch (e) {
     const motivo = e instanceof ErrorVigia ? e.message : "No se pudo consultar el Excel del INVIMA.";
-    if (copia) {
-      return {
-        cache: copia,
-        advertencias: [
-          `No se pudo actualizar el Excel del INVIMA. ${motivo} Se usa la copia local descargada el ${fechaBogota(new Date(copia.descargadoEn))}` +
-            `${copia.publicadoEn ? `, publicada el ${copia.publicadoEn}` : ""}; puede estar desactualizada.`,
-        ],
-      };
-    }
-    return {
-      cache: null,
-      advertencias: [`No se pudo consultar el Excel del INVIMA. ${motivo} Esa fuente no se consultó: el resultado no dice nada sobre ella.`],
-    };
+    recordar(carpeta, { fallo: { en: ahora.getTime(), motivo } });
+    return sinActualizar(copia, motivo, " Se reintentará en unos minutos.");
   }
 }
 
 const enCurso = new Map<string, Promise<DatosExcel>>();
 
+/** Responde sin esperar más la descarga, que sigue en segundo plano. */
+async function respuestaPorEspera(clave: string, opciones: OpcionesExcel): Promise<DatosExcel> {
+  const archivo = join(opciones.carpetaCache ?? carpetaCachePorDefecto(), ARCHIVO_CACHE);
+  return sinActualizar(
+    await copiaLocal(clave, archivo),
+    "El INVIMA tarda en responder; la descarga sigue en segundo plano.",
+    " Intenta de nuevo en un minuto.",
+  );
+}
+
 /** Datos de los EBC del Excel del INVIMA, con caché local. Nunca lanza: un fallo se devuelve como advertencia. */
 export function obtenerDatosExcel(opciones: OpcionesExcel = {}, ahora: Date = new Date()): Promise<DatosExcel> {
   const clave = opciones.carpetaCache ?? carpetaCachePorDefecto();
-  const previa = enCurso.get(clave);
-  if (previa) return previa;
-  const p = obtener(opciones, ahora)
-    .catch(
-      (): DatosExcel => ({ cache: null, advertencias: ["No se pudo consultar el Excel del INVIMA. Esa fuente no se consultó: el resultado no dice nada sobre ella."] }),
-    )
-    .finally(() => enCurso.delete(clave));
-  enCurso.set(clave, p);
-  return p;
+  let descarga = enCurso.get(clave);
+  if (!descarga) {
+    descarga = obtener(opciones, ahora)
+      .catch(
+        (): DatosExcel => ({ cache: null, advertencias: ["No se pudo consultar el Excel del INVIMA. Esa fuente no se consultó: el resultado no dice nada sobre ella."] }),
+      )
+      .finally(() => enCurso.delete(clave));
+    enCurso.set(clave, descarga);
+  }
+  const lenta = descarga;
+  return new Promise<DatosExcel>((resolver) => {
+    const temporizador = setTimeout(() => {
+      respuestaPorEspera(clave, opciones).then(resolver, () =>
+        resolver({ cache: null, advertencias: ["No se pudo consultar el Excel del INVIMA. Esa fuente no se consultó: el resultado no dice nada sobre ella."] }),
+      );
+    }, opciones.esperaExcelMs ?? ESPERA_EXCEL_MS);
+    temporizador.unref();
+    void lenta.then((v) => {
+      clearTimeout(temporizador);
+      resolver(v);
+    });
+  });
 }
