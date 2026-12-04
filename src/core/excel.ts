@@ -325,7 +325,6 @@ export function obtenerDatosExcel(opciones: OpcionesExcel = {}, ahora: Date = ne
         resolver({ cache: null, advertencias: ["No se pudo consultar el Excel del INVIMA. Esa fuente no se consultó: el resultado no dice nada sobre ella."] }),
       );
     }, opciones.esperaExcelMs ?? ESPERA_EXCEL_MS);
-    temporizador.unref();
     void lenta.then((v) => {
       clearTimeout(temporizador);
       resolver(v);
