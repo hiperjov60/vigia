@@ -6,7 +6,8 @@ import { escaparSoql } from "./soql.js";
 import { campo, citar } from "./texto.js";
 import { obtenerDatosExcel, type OpcionesExcel, URL_PAGINA_EXCEL } from "./excel.js";
 
-const URL_CONSULTA_OFICIAL = "https://www.invima.gov.co/consulta-registros-sanitarios";
+/** Uso interno de src/core (no está en index.ts). */
+export const URL_CONSULTA_OFICIAL = "https://www.invima.gov.co/consulta-registros-sanitarios";
 
 export const LIMITE_FILAS = 1000;
 export const MAX_PRODUCTOS = 50;
@@ -55,13 +56,13 @@ export interface OpcionesBusqueda extends OpcionesCliente, OpcionesExcel {
   hoy?: () => Date;
 }
 
-const NOMBRE_DATOS = "INVIMA, registros sanitarios de dispositivos médicos y otras tecnologías, vía datos.gov.co (CC BY-SA 4.0)";
-const NOMBRE_EXCEL = "INVIMA, Base de datos DDMYOT: registros sanitarios vigentes de dispositivos médicos y equipos biomédicos (archivo Excel oficial)";
+export const NOMBRE_DATOS = "INVIMA, registros sanitarios de dispositivos médicos y otras tecnologías, vía datos.gov.co (CC BY-SA 4.0)";
+export const NOMBRE_EXCEL = "INVIMA, Base de datos DDMYOT: registros sanitarios vigentes de dispositivos médicos y equipos biomédicos (archivo Excel oficial)";
 
 const COLUMNAS =
   "expediente, registro_sanitario, estado_registro, fecha_vencimiento, grupo, prodcuto, marca, nivel_riesgo, titular, pais_titular, modalidad";
 
-function valor(v: string | undefined): string | null {
+export function valor(v: string | undefined): string | null {
   if (v === undefined) return null;
   const t = v.trim();
   return t === "" || t.toLowerCase() === "null" ? null : t;
@@ -85,7 +86,7 @@ function construirConsultaDetalle(registros: string[]): string {
   return `select distinct ${COLUMNAS} where registro_sanitario in (${lista}) order by registro_sanitario limit ${LIMITE_FILAS}`;
 }
 
-function esVigente(estado: string | null): boolean | null {
+export function esVigente(estado: string | null): boolean | null {
   if (estado === null) return null;
   return estado.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase() === "vigente";
 }
@@ -134,7 +135,7 @@ function acotar(resultados: ResultadoRegistro[], advertencias: string[]): Result
   return resultados.slice(0, MAX_RESULTADOS).map(limpiarResultado);
 }
 
-function advertenciasDeVigencia(estado: string | null, fecha: ReturnType<typeof normalizarFecha>, hoy: string): string[] {
+export function advertenciasDeVigencia(estado: string | null, fecha: ReturnType<typeof normalizarFecha>, hoy: string): string[] {
   const adv: string[] = [];
   if (fecha.centinela) adv.push("La fecha de vencimiento de la fuente es un valor de relleno, no una fecha real; se omite.");
   if (fecha.invalida) adv.push("La fecha de vencimiento de la fuente tiene un formato no reconocido; se omite.");
@@ -293,7 +294,7 @@ async function consultarDatos(
   return { resultados, advertencias, fechaCorte };
 }
 
-function normalizarTexto(t: string | null): string | null {
+export function normalizarTexto(t: string | null): string | null {
   return t === null ? null : t.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
 }
 
@@ -311,7 +312,7 @@ export async function buscarRegistro(numero: string, opciones: OpcionesBusqueda 
   const hoy = fechaBogota(ahora);
   const datosFuente: FuenteConsultada = { id: "datos_gov_co", nombre: NOMBRE_DATOS, corto: "datos abiertos del INVIMA en datos.gov.co", url: URL_CONJUNTO, fechaCorte: null, consultada: true };
 
-  // Los demás tipos nunca tocan el Excel.
+  // Esta búsqueda por número solo usa el Excel para los EBC (la búsqueda por nombre lo usa siempre).
   if (partes.tipo !== "EBC") {
     const d = await consultarDatos(numero, partes, hoy, opciones);
     datosFuente.fechaCorte = d.fechaCorte;

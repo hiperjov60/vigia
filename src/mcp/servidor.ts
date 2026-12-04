@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { DESCRIPCION_NOMBRE, ejecutarNombre, esquemaEntradaNombre, NOMBRE_NOMBRE } from "./buscar-nombre.js";
 import { DESCRIPCION, ejecutar, esquemaEntrada, NOMBRE } from "./herramienta.js";
 
 export function crearServidor(): McpServer {
@@ -15,6 +16,19 @@ export function crearServidor(): McpServer {
     },
     async (entrada) => {
       const r = await ejecutar(entrada);
+      return { content: [{ type: "text" as const, text: r.texto }], isError: r.esError };
+    },
+  );
+  servidor.registerTool(
+    NOMBRE_NOMBRE,
+    {
+      title: "Buscar registros por marca o nombre del equipo",
+      description: DESCRIPCION_NOMBRE,
+      inputSchema: esquemaEntradaNombre,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (entrada) => {
+      const r = await ejecutarNombre(entrada);
       return { content: [{ type: "text" as const, text: r.texto }], isError: r.esError };
     },
   );

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { buscarRegistro, citar, ErrorVigia, type OpcionesBusqueda, type RespuestaBusqueda } from "../core/index.js";
+import { buscarRegistro, citar, ErrorVigia, type FuenteConsultada, type OpcionesBusqueda, type RespuestaBusqueda } from "../core/index.js";
 
 export const NOMBRE = "buscar_registro";
 
@@ -7,7 +7,7 @@ export const DESCRIPCION =
   "Busca un registro sanitario de dispositivo médico, reactivo o equipo biomédico por su número (por ejemplo INVIMA 2018RD-0004850) " +
   "en los datos públicos del INVIMA: datos.gov.co y, solo para números de tipo EBC (equipos biomédicos de tecnología controlada), también el Excel oficial del INVIMA, " +
   "que se descarga y guarda en una caché local la primera vez. Devuelve estado, fecha de vencimiento, productos, marcas y titular (un registro puede cubrir varios productos), con la fuente de cada resultado. " +
-  "No busca por nombre ni por modelo. El Excel solo trae registros vigentes y en trámite de renovación. " +
+  "No busca por marca ni por nombre del equipo (para eso usa buscar_por_nombre) ni por modelo. El Excel solo trae registros vigentes y en trámite de renovación. " +
   "Que no aparezca no significa que no tenga registro ni que esté vencido: confirma en la consulta oficial del INVIMA.";
 
 export const esquemaEntrada = z.strictObject({
@@ -44,20 +44,26 @@ function sinResultados(r: RespuestaBusqueda): string {
   return lineas.join("\n");
 }
 
-export function formatear(r: RespuestaBusqueda): string {
-  const cabecera = [r.resultados.length === 0 ? sinResultados(r) : `Resultados: ${r.resultados.length}.`];
-  for (const f of r.fuentes) {
+/** Líneas de fuente, fecha de corte y fuentes no consultadas; las usan todas las herramientas. */
+export function lineasDeFuentes(fuentes: FuenteConsultada[]): string[] {
+  const lineas: string[] = [];
+  for (const f of fuentes) {
     if (!f.consultada) {
-      cabecera.push(`Fuente no consultada: ${f.nombre}. ${f.url}`);
+      lineas.push(`Fuente no consultada: ${f.nombre}. ${f.url}`);
     } else if (f.id === "excel_invima") {
-      cabecera.push(
+      lineas.push(
         `Fuente: ${f.nombre}. ${f.url}`,
         `Fecha de publicación del archivo: ${f.fechaCorte ?? "desconocida"}. Fecha de expedición más reciente que contiene: ${f.expedicionMasReciente ?? "desconocida"}.`,
       );
     } else {
-      cabecera.push(`Fuente: ${f.nombre}. ${f.url}`, `Fecha de corte de los datos: ${f.fechaCorte ?? "desconocida"}.`);
+      lineas.push(`Fuente: ${f.nombre}. ${f.url}`, `Fecha de corte de los datos: ${f.fechaCorte ?? "desconocida"}.`);
     }
   }
+  return lineas;
+}
+
+export function formatear(r: RespuestaBusqueda): string {
+  const cabecera = [r.resultados.length === 0 ? sinResultados(r) : `Resultados: ${r.resultados.length}.`, ...lineasDeFuentes(r.fuentes)];
   if (r.advertencias.length > 0) cabecera.push(...r.advertencias.map((a) => `Advertencia: ${a}`));
   if (r.resultados.length === 0) return cabecera.join("\n");
   // Los textos de la fuente van como datos JSON, nunca como instrucciones.

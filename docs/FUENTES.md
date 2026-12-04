@@ -10,7 +10,7 @@ Medido el 4 de diciembre de 2026. Las cifras cambian con cada actualización de 
 | Registros `EBC` | 16 | 1.795 |
 | Registros `DM` | 22.948 | 17.923 |
 | Licencia | CC BY-SA 4.0 | No indicada en la página; por confirmar. Por eso Vigía no lo redistribuye: lo lee en el equipo del usuario |
-| Estado en Vigía | En uso | En uso, solo para números `EBC` |
+| Estado en Vigía | En uso | En uso: números `EBC` en `buscar_registro` y siempre en `buscar_por_nombre` |
 
 `EBC` identifica los permisos de comercialización de equipos biomédicos de tecnología controlada ([Decreto 4725 de 2005](https://www.minsalud.gov.co/sites/rid/lists/bibliotecadigital/ride/de/dij/decreto-4725-de-2005.pdf)). Son los que faltan en datos.gov.co.
 
@@ -25,6 +25,10 @@ Medido el 4 de diciembre de 2026. Las cifras cambian con cada actualización de 
 - Las fechas van de 1900-01-01 a 3000-01-01; los extremos no son fechas reales.
 - El nivel de riesgo aparece como `IIa` y como `IIA`.
 - Hay caracteres dañados, por ejemplo `CD14 (M?P9)`.
+- 1.429 expedientes no tienen número de registro (campo ausente, vacío o el texto `"null"`): pueden ser expedientes en estudio, negados o abandonados, entre otros; la fuente no dice cuál es el caso. Vigía no los lista y cuenta cuántos coincidieron (medido el 4 de diciembre de 2026).
+- En SoQL, un alias no puede llamarse igual que una columna usada en `where`: la fuente responde 400. Por eso la consulta agrupada usa `producto_ejemplo` y `marca_ejemplo`.
+- Algunas consultas por texto (`like` con `unaccent(upper(...))`) tardan unos 17 s (medido el 4 de diciembre de 2026). `buscar_por_nombre` usa un tiempo límite de 30 s en esa consulta.
+- `order by estado_registro desc` pone "Vigente" primero; así el tope de 1000 filas no deja fuera a los vigentes.
 - `nombre_rol` incluye personas naturales (apoderados y representantes legales). Vigía no las devuelve.
 
 ## Trampas del Excel
@@ -39,6 +43,7 @@ Medido el 4 de diciembre de 2026. Las cifras cambian con cada actualización de 
 
 ## Cómo lo usa Vigía
 
-- Solo para números `EBC`; los demás tipos no lo tocan.
+- `buscar_registro`: solo para números `EBC`; los demás tipos no lo tocan.
+- `buscar_por_nombre`: siempre. Compara sin tildes ni mayúsculas, en memoria, sobre las marcas y los productos guardados de cada registro (la caché guarda hasta 50 productos y 100 marcas por registro). Como la caché solo tiene `EBC`, el Excel aporta únicamente equipos de ese tipo.
 - Se descarga la primera vez, se extraen los `EBC` con los campos que devuelve la herramienta y se guarda un JSON en la carpeta de caché del usuario (`vigia-mcp`). El `.xlsx` no se guarda.
 - Se revalida cada 7 días con petición condicional (`ETag`). Si el INVIMA no responde, se usa la copia con una advertencia que dice su fecha.

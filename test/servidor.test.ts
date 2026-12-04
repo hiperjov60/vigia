@@ -34,8 +34,9 @@ test("el servidor compilado responde initialize y tools/list, y stdout solo trae
   const init = mensajes.find((m) => m.id === 1);
   assert.ok(init?.result?.serverInfo);
   const lista = mensajes.find((m) => m.id === 2)?.result?.tools as Array<{ name: string; annotations?: { readOnlyHint?: boolean }; inputSchema?: { additionalProperties?: boolean } }>;
-  assert.equal(lista.length, 1);
-  assert.equal(lista[0]!.name, "buscar_registro");
-  assert.equal(lista[0]!.annotations?.readOnlyHint, true);
-  assert.equal(lista[0]!.inputSchema?.additionalProperties, false);
+  assert.deepEqual(lista.map((h) => h.name).sort(), ["buscar_por_nombre", "buscar_registro"]);
+  for (const h of lista) {
+    assert.equal(h.annotations?.readOnlyHint, true);
+    assert.equal(h.inputSchema?.additionalProperties, false);
+  }
 });

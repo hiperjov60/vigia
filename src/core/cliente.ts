@@ -100,15 +100,35 @@ export type FilaDatos = z.infer<typeof FilaDatos>;
 
 const Filas = z.array(FilaDatos);
 
-export async function consultarSoql(consulta: string, opciones: OpcionesCliente = {}): Promise<FilaDatos[]> {
+/** Fila de la consulta agrupada de la búsqueda por nombre (los alias no pueden repetir una columna usada en where). */
+export const FilaAgrupada = z.object({
+  expediente: texto,
+  registro_sanitario: texto,
+  estado_registro: texto,
+  fecha_vencimiento: texto,
+  titular: texto,
+  producto_ejemplo: texto,
+  marca_ejemplo: texto,
+});
+export type FilaAgrupada = z.infer<typeof FilaAgrupada>;
+
+async function consultar<T>(consulta: string, opciones: OpcionesCliente, esquema: z.ZodType<T[]>): Promise<T[]> {
   const url = new URL(URL_RECURSO);
   url.searchParams.set("$query", consulta);
   const json = await pedirJson(url.toString(), opciones);
-  const analizado = Filas.safeParse(json);
+  const analizado = esquema.safeParse(json);
   if (!analizado.success) {
     throw new ErrorVigia("respuesta_invalida", "La fuente devolvió datos con un formato inesperado.");
   }
   return analizado.data;
+}
+
+export function consultarSoql(consulta: string, opciones: OpcionesCliente = {}): Promise<FilaDatos[]> {
+  return consultar(consulta, opciones, Filas);
+}
+
+export function consultarSoqlAgrupado(consulta: string, opciones: OpcionesCliente = {}): Promise<FilaAgrupada[]> {
+  return consultar(consulta, opciones, z.array(FilaAgrupada));
 }
 
 const Metadatos = z.object({ rowsUpdatedAt: z.number().int().positive() });
