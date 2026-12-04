@@ -260,3 +260,28 @@ test("entrada inválida en la capa MCP da error sin trazas ni rutas", async () =
     assert.doesNotMatch(r.texto, /\bat \w|\/Users\/|node_modules|\.ts:/);
   }
 });
+
+test("una fila inválida se omite y se avisa; las demás se conservan", async (t) => {
+  const f = fetchFalso({ datos: () => json([agrupada(), agrupada({ titular: "x".repeat(2001) })]) });
+  const r = await buscarPorNombre({ marca: "uno" }, { fetch: f, hoy: HOY, carpetaCache: await carpeta(t) });
+  assert.equal(r.resultados.length, 1);
+  assert.ok(r.advertencias.some((a) => a.includes("1 fila(s)") && a.includes("se omitieron") && a.includes("podrían corresponder")));
+});
+
+test("si la respuesta no es una lista o todas las filas son inválidas, es respuesta_invalida y no 'no encontrado'", async (t) => {
+  for (const cuerpo of [{ error: true }, [{ marca_ejemplo: 5 }, { marca_ejemplo: 6 }]]) {
+    const f = fetchFalso({ datos: () => json(cuerpo) });
+    await assert.rejects(
+      buscarPorNombre({ marca: "uno" }, { fetch: f, hoy: HOY, carpetaCache: await carpeta(t) }),
+      (e: unknown) => e instanceof ErrorVigia && e.codigo === "respuesta_invalida",
+    );
+  }
+});
+
+test("el tope de filas cuenta las omitidas: 999 válidas y 1 inválida siguen avisando que es un mínimo", async (t) => {
+  const filas = Array.from({ length: LIMITE_FILAS - 1 }, (_, i) => agrupada({ registro_sanitario: `INVIMA 2099DM-${String(i).padStart(7, "0")}` }));
+  const f = fetchFalso({ datos: () => json([...filas, agrupada({ titular: "x".repeat(2001) })]) });
+  const r = await buscarPorNombre({ marca: "uno" }, { fetch: f, hoy: HOY, carpetaCache: await carpeta(t) });
+  assert.ok(r.advertencias.some((a) => a.includes("las cifras son un mínimo")));
+  assert.ok(r.advertencias.some((a) => a.includes("se omitieron")));
+});

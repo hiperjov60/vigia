@@ -98,8 +98,6 @@ export const FilaDatos = z.object({
 });
 export type FilaDatos = z.infer<typeof FilaDatos>;
 
-const Filas = z.array(FilaDatos);
-
 /** Fila de la consulta agrupada de la búsqueda por nombre (los alias no pueden repetir una columna usada en where). */
 export const FilaAgrupada = z.object({
   expediente: texto,
@@ -112,23 +110,41 @@ export const FilaAgrupada = z.object({
 });
 export type FilaAgrupada = z.infer<typeof FilaAgrupada>;
 
-async function consultar<T>(consulta: string, opciones: OpcionesCliente, esquema: z.ZodType<T[]>): Promise<T[]> {
+/** Filas válidas, cuántas se descartaron por inválidas y cuántas llegaron en total (para comprobar el tope de filas). */
+export interface FilasConsultadas<T> {
+  filas: T[];
+  omitidas: number;
+  recibidas: number;
+}
+
+/**
+ * Valida fila por fila: una fila anómala se descarta y se cuenta, no anula la respuesta. Si la respuesta no es
+ * una lista, o hay filas y todas son inválidas, es un cambio de formato de la fuente y falla.
+ */
+async function consultar<T>(consulta: string, opciones: OpcionesCliente, esquema: z.ZodType<T>): Promise<FilasConsultadas<T>> {
   const url = new URL(URL_RECURSO);
   url.searchParams.set("$query", consulta);
   const json = await pedirJson(url.toString(), opciones);
-  const analizado = esquema.safeParse(json);
-  if (!analizado.success) {
+  if (!Array.isArray(json)) {
     throw new ErrorVigia("respuesta_invalida", "La fuente devolvió datos con un formato inesperado.");
   }
-  return analizado.data;
+  const filas: T[] = [];
+  for (const candidata of json as unknown[]) {
+    const analizada = esquema.safeParse(candidata);
+    if (analizada.success) filas.push(analizada.data);
+  }
+  if (json.length > 0 && filas.length === 0) {
+    throw new ErrorVigia("respuesta_invalida", "La fuente devolvió datos con un formato inesperado.");
+  }
+  return { filas, omitidas: json.length - filas.length, recibidas: json.length };
 }
 
-export function consultarSoql(consulta: string, opciones: OpcionesCliente = {}): Promise<FilaDatos[]> {
-  return consultar(consulta, opciones, Filas);
+export function consultarSoql(consulta: string, opciones: OpcionesCliente = {}): Promise<FilasConsultadas<FilaDatos>> {
+  return consultar(consulta, opciones, FilaDatos);
 }
 
-export function consultarSoqlAgrupado(consulta: string, opciones: OpcionesCliente = {}): Promise<FilaAgrupada[]> {
-  return consultar(consulta, opciones, z.array(FilaAgrupada));
+export function consultarSoqlAgrupado(consulta: string, opciones: OpcionesCliente = {}): Promise<FilasConsultadas<FilaAgrupada>> {
+  return consultar(consulta, opciones, FilaAgrupada);
 }
 
 const Metadatos = z.object({ rowsUpdatedAt: z.number().int().positive() });
