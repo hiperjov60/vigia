@@ -42,3 +42,7 @@ Medido el 4 de diciembre de 2026. Las cifras cambian con cada actualización de 
 - Solo para números `EBC`; los demás tipos no lo tocan.
 - Se descarga la primera vez, se extraen los `EBC` con los campos que devuelve la herramienta y se guarda un JSON en la carpeta de caché del usuario (`vigia-mcp`). El `.xlsx` no se guarda.
 - Se revalida cada 7 días con petición condicional (`ETag`). Si el INVIMA no responde, se usa la copia con una advertencia que dice su fecha.
+
+## Normativa
+
+El formato de las fichas de normativa, un ejemplo verificado del Decreto 4725 de 2005 y la guía para proponer nuevas fichas están en [NORMATIVA.md](NORMATIVA.md).
