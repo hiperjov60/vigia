@@ -22,6 +22,13 @@ export interface Respuesta {
 }
 
 function sinResultados(r: RespuestaBusqueda): string {
+  if (r.noLeidos.length > 0) {
+    return [
+      `El registro "${citar(r.consulta.numero, 40)}" existe en datos.gov.co, pero no se pudo leer su detalle porque la fuente devolvió filas con un formato no reconocido.`,
+      "No se puede decir que no se encontró ni dar su estado: no se sabe.",
+      `Confirma en la consulta oficial: ${URL_CONSULTA_OFICIAL}`,
+    ].join("\n");
+  }
   const consultadas = r.fuentes.filter((f) => f.consultada);
   const noConsultadas = r.fuentes.filter((f) => !f.consultada);
   const unica = consultadas.length === 1;

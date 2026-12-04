@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buscarRegistro, ErrorVigia, LIMITE_FILAS } from "../src/core/index.js";
+import { ejecutar } from "../src/mcp/herramienta.js";
 import { fetchFalso, fila, HOY, json } from "./ayudas.js";
 
 test("agrupa filas por marca y rol en un solo resultado", async () => {
@@ -216,4 +217,69 @@ test("una renovación buscada que no existe menciona los números con otra renov
   assert.ok(a.includes("INVIMA 2099DM-0001234"));
   assert.ok(!a.includes("0001235"));
   assert.match(a, /No se afirma que sean el mismo/);
+});
+
+const invalida = (extra: Record<string, string> = {}) => fila({ titular: "x".repeat(2001), ...extra });
+const esDetalle = (u: URL) => u.searchParams.get("$query")!.includes(" in (");
+
+test("una fila de candidatos inválida se omite, se cuenta en una advertencia y no anula la respuesta", async () => {
+  const f = fetchFalso({
+    datos: (u) => (esDetalle(u) ? json([fila()]) : json([{ registro_sanitario: "INVIMA 2099DM-0001234" }, { registro_sanitario: "y".repeat(2001) }])),
+  });
+  const r = await buscarRegistro("2099DM-1234", { fetch: f, hoy: HOY });
+  assert.equal(r.resultados.length, 1);
+  assert.ok(r.advertencias.some((a) => a.includes("1 número(s) candidato(s)") && a.includes("se omitieron")));
+});
+
+test("una fila de detalle inválida se omite y se cuenta; las demás filas del registro se conservan", async () => {
+  const f = fetchFalso({ datos: (u) => (esDetalle(u) ? json([fila(), invalida({ marca: "MARCA DOS" }), fila({ marca: "MARCA TRES" })]) : json([{ registro_sanitario: "INVIMA 2099DM-0001234" }])) });
+  const r = await buscarRegistro("2099DM-1234", { fetch: f, hoy: HOY });
+  assert.deepEqual(r.resultados[0]!.marcas, ["MARCA UNO", "MARCA TRES"]);
+  assert.ok(r.advertencias.some((a) => a.includes("1 fila(s) de detalle") && a.includes("se omitieron")));
+  assert.deepEqual(r.noLeidos, []);
+});
+
+test("si la respuesta no es una lista, o todas las filas son inválidas, sigue siendo respuesta_invalida", async () => {
+  const cuerpos: Array<(u: URL) => Response> = [
+    () => json({ error: true }),
+    () => json([invalida(), invalida()]),
+    (u) => (esDetalle(u) ? json([invalida()]) : json([{ registro_sanitario: "INVIMA 2099DM-0001234" }])),
+  ];
+  for (const datos of cuerpos) {
+    await assert.rejects(
+      buscarRegistro("2099DM-1234", { fetch: fetchFalso({ datos }), hoy: HOY }),
+      (e: unknown) => e instanceof ErrorVigia && e.codigo === "respuesta_invalida",
+    );
+  }
+});
+
+test("el tope de filas cuenta las omitidas: 999 válidas y 1 inválida siguen avisando del recorte", async () => {
+  const cand = Array.from({ length: LIMITE_FILAS - 1 }, (_, i) => ({ registro_sanitario: `INVIMA 2099DM-${String(i).padStart(7, "0")}` }));
+  const r1 = await buscarRegistro("2099DM-1234", { fetch: fetchFalso({ datos: () => json([...cand, { registro_sanitario: "y".repeat(2001) }]) }), hoy: HOY });
+  assert.ok(r1.advertencias.some((a) => a.includes("números candidatos")));
+
+  const detalle = Array.from({ length: LIMITE_FILAS - 1 }, (_, i) => fila({ marca: `MARCA ${i}` }));
+  const f = fetchFalso({ datos: (u) => (esDetalle(u) ? json([...detalle, invalida()]) : json([{ registro_sanitario: "INVIMA 2099DM-0001234" }])) });
+  const r2 = await buscarRegistro("2099DM-1234", { fetch: f, hoy: HOY });
+  assert.ok(r2.advertencias.some((a) => a.includes("límite de") && a.includes("filas al reunir")));
+});
+
+test("un número exacto cuyas filas de detalle se omitieron todas queda como existente pero no leído, no como no encontrado", async () => {
+  const f = fetchFalso({
+    datos: (u) =>
+      esDetalle(u)
+        ? json([invalida(), fila({ registro_sanitario: "INVIMA 2099DM-0001234 R1" })])
+        : json([{ registro_sanitario: "INVIMA 2099DM-0001234" }]),
+  });
+  const r = await buscarRegistro("2099DM-1234", { fetch: f, hoy: HOY });
+  assert.deepEqual(r.noLeidos, ["INVIMA 2099DM-0001234"]);
+  assert.ok(r.advertencias.some((a) => a.includes("existe en datos.gov.co") && a.includes("no se pudieron leer")));
+
+  const sin = fetchFalso({
+    datos: (u) => (esDetalle(u) ? json([invalida(), fila({ registro_sanitario: "INVIMA 2099DM-0001234" })]) : json([{ registro_sanitario: "INVIMA 2099DM-0001234 R1" }])),
+  });
+  const x = await ejecutar({ numero: "2099DM-1234 R1" }, { fetch: sin, hoy: HOY });
+  assert.equal(x.esError, false);
+  assert.match(x.texto, /existe en datos\.gov\.co/);
+  assert.doesNotMatch(x.texto, /No se encontró el registro/);
 });

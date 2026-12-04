@@ -46,6 +46,8 @@ export interface RespuestaBusqueda {
   consulta: { numero: string; partes: PartesRegistro };
   resultados: ResultadoRegistro[];
   advertencias: string[];
+  /** Registros que sí están en datos.gov.co pero cuyo detalle no se pudo leer (filas inválidas omitidas). */
+  noLeidos: string[];
   /** Fuente principal (datos.gov.co); se mantiene por compatibilidad. */
   fuente: { nombre: string; url: string; fechaCorte: string | null };
   /** Todas las fuentes que se intentaron: solo datos.gov.co, o también el Excel si el tipo es EBC. */
@@ -168,17 +170,18 @@ async function consultarDatos(
   partes: PartesRegistro,
   hoy: string,
   opciones: OpcionesBusqueda,
-): Promise<ResultadoFuente & { fechaCorte: string | null }> {
-  const [candidatos, fechaCorte] = await Promise.all([
+): Promise<ResultadoFuente & { fechaCorte: string | null; noLeidos: string[] }> {
+  const [respuestaCandidatos, fechaCorte] = await Promise.all([
     consultarSoql(construirConsultaCandidatos(partes), opciones),
     obtenerFechaCorte(opciones),
   ]);
+  const candidatos = respuestaCandidatos.filas;
 
   const advertencias: string[] = [];
   if (fechaCorte === null) {
     advertencias.push("No se pudo obtener la fecha de corte de los datos.");
   }
-  if (candidatos.length >= LIMITE_FILAS) {
+  if (respuestaCandidatos.recibidas >= LIMITE_FILAS) {
     advertencias.push(
       `Se alcanzó el límite de ${LIMITE_FILAS} números candidatos; pueden faltar registros. Escribe el número completo, con año y tipo.`,
     );
@@ -186,7 +189,7 @@ async function consultarDatos(
 
   const exactos: string[] = [];
   const otrasRenovaciones: string[] = [];
-  let sinAnalizar = 0;
+  let sinAnalizar = respuestaCandidatos.omitidas;
   for (const c of candidatos) {
     const reg = valor(c.registro_sanitario);
     const p = reg ? analizarRegistro(reg) : null;
@@ -221,12 +224,28 @@ async function consultarDatos(
   }
 
   let filas: FilaDatos[] = [];
+  const noLeidos: string[] = [];
   if (exactos.length > 0) {
-    filas = await consultarSoql(construirConsultaDetalle(exactos), opciones);
-    if (filas.length >= LIMITE_FILAS) {
+    const detalle = await consultarSoql(construirConsultaDetalle(exactos), opciones);
+    filas = detalle.filas;
+    if (detalle.recibidas >= LIMITE_FILAS) {
       advertencias.push(
         `Se alcanzó el límite de ${LIMITE_FILAS} filas al reunir productos y marcas; pueden faltar productos o marcas de algún registro.`,
       );
+    }
+    if (detalle.omitidas > 0) {
+      advertencias.push(
+        `${detalle.omitidas} fila(s) de detalle de la fuente tenían un formato no reconocido y se omitieron; podrían corresponder a lo buscado.`,
+      );
+      const leidos = new Set(filas.map((f) => valor(f.registro_sanitario)));
+      for (const reg of exactos) {
+        if (leidos.has(reg)) continue;
+        noLeidos.push(reg);
+        advertencias.push(
+          `El registro ${citar(reg)} existe en datos.gov.co, pero todas sus filas de detalle tenían un formato no reconocido y no se pudieron leer. ` +
+            `No se sabe su estado ni su vencimiento; confírmalo en la consulta oficial del INVIMA: ${URL_CONSULTA_OFICIAL}`,
+        );
+      }
     }
   }
 
@@ -291,7 +310,7 @@ async function consultarDatos(
     });
   }
 
-  return { resultados, advertencias, fechaCorte };
+  return { resultados, advertencias, fechaCorte, noLeidos };
 }
 
 export function normalizarTexto(t: string | null): string | null {
@@ -320,6 +339,7 @@ export async function buscarRegistro(numero: string, opciones: OpcionesBusqueda 
       consulta: { numero, partes },
       resultados: acotar(d.resultados, d.advertencias),
       advertencias: d.advertencias,
+      noLeidos: d.noLeidos,
       fuente: { nombre: NOMBRE_DATOS, url: URL_CONJUNTO, fechaCorte: d.fechaCorte },
       fuentes: [datosFuente],
     };
@@ -429,6 +449,7 @@ export async function buscarRegistro(numero: string, opciones: OpcionesBusqueda 
     consulta: { numero, partes },
     resultados: mostrados,
     advertencias,
+    noLeidos: datos.ok ? datos.v.noLeidos : [],
     fuente: { nombre: NOMBRE_DATOS, url: URL_CONJUNTO, fechaCorte },
     fuentes: [datosFuente, excelFuente],
   };

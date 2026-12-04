@@ -124,7 +124,7 @@ export async function buscarPorNombre(
       consultarSoqlAgrupado(consulta, { ...opciones, tiempoLimiteMs: opciones.tiempoLimiteMs ?? TIEMPO_LIMITE_NOMBRE_MS }),
       obtenerFechaCorte(opciones),
     ]).then(
-      ([filas, fechaCorte]) => ({ ok: true as const, filas, fechaCorte }),
+      ([r, fechaCorte]) => ({ ok: true as const, filas: r.filas, omitidas: r.omitidas, recibidas: r.recibidas, fechaCorte }),
       (e: unknown) => ({ ok: false as const, e }),
     ),
     obtenerDatosExcel(opciones, ahora),
@@ -169,7 +169,12 @@ export async function buscarPorNombre(
           `Pueden ser expedientes en estudio, negados o abandonados, entre otros; esta búsqueda no dice cuál es el caso de cada uno. Confirma en la consulta oficial: ${URL_CONSULTA_OFICIAL}`,
       );
     }
-    if (datos.filas.length >= LIMITE_FILAS) {
+    if (datos.omitidas > 0) {
+      advertencias.push(
+        `${datos.omitidas} fila(s) de la fuente tenían un formato no reconocido y se omitieron; podrían corresponder a lo buscado.`,
+      );
+    }
+    if (datos.recibidas >= LIMITE_FILAS) {
       advertencias.push(
         `datos.gov.co devolvió ${LIMITE_FILAS} filas, el tope de la consulta: hay más coincidencias y las cifras son un mínimo. Combina marca y producto para afinar.`,
       );
